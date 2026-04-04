@@ -22,11 +22,16 @@ import json
 import logging
 import os
 import time
+import uuid
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Optional
 import traceback
+
+# 导入新模块
+from workflow_state import save_workflow_state, load_workflow_state, get_state_manager
+from monitoring import track_workflow_start, track_workflow_end, get_stats
 
 # 配置日志 - 分层日志
 LOG_DIR = os.path.expanduser("~/.openclaw/logs")
@@ -337,6 +342,8 @@ class OmXController:
         self.max_retries = max_retries
         self.base_delay = base_delay
         self.max_delay = max_delay
+        # 使用全局的 AGENT_ROLES 作为角色映射
+        self.ROLE_MAPPING = AGENT_ROLES
         logger.info(f"OmX Controller 初始化完成 (max_agents={max_parallel_agents}, max_iterations={max_iterations}, retries={max_retries})")
     
     async def execute_with_retry(
