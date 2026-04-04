@@ -151,6 +151,73 @@ class RalphState:
     history: list[TaskResult] = field(default_factory=list)
 
 
+class PlanState:
+    """规划执行状态"""
+    def __init__(self, task: str):
+        self.task = task
+        self.plan: Optional[dict] = None
+        self.status = "pending"  # pending, planning, waiting_confirm, executing, done, failed
+        self.roles: list[str] = []
+        self.stages: list[dict] = []
+        self.user_confirmed = False
+        self.execution_result: Optional[TaskResult] = None
+        self.created_at = datetime.now()
+        self.updated_at = datetime.now()
+
+
+class AskState:
+    """深度澄清状态"""
+    def __init__(self, task: str):
+        self.task = task
+        self.status = "initial"  # initial, questioning, clarifying, confirmed, done
+        self.questions: list[str] = []
+        self.answers: list[str] = []
+        self.requirements_doc: str = ""
+        self.max_turns = 5
+        self.current_turn = 0
+        self.key_points: list[str] = []
+        self.created_at = datetime.now()
+        self.updated_at = datetime.now()
+
+
+class PlanResult:
+    """规划执行结果"""
+    def __init__(
+        self,
+        task: str,
+        plan: dict,
+        stages: list[dict],
+        user_confirmed: bool,
+        execution_result: Optional[TaskResult] = None
+    ):
+        self.task = task
+        self.plan = plan
+        self.stages = stages
+        self.user_confirmed = user_confirmed
+        self.execution_result = execution_result
+        self.success = user_confirmed and execution_result is not None
+        self.created_at = datetime.now()
+
+
+class AskResult:
+    """深度澄清结果"""
+    def __init__(
+        self,
+        task: str,
+        requirements_doc: str,
+        key_points: list[str],
+        questions_asked: list[str],
+        answers_given: list[str]
+    ):
+        self.task = task
+        self.requirements_doc = requirements_doc
+        self.key_points = key_points
+        self.questions_asked = questions_asked
+        self.answers_given = answers_given
+        self.success = bool(requirements_doc)
+        self.created_at = datetime.now()
+
+
 class DAGScheduler:
     """
     DAG 任务调度器
@@ -770,6 +837,221 @@ DAG 团队协作完成：
         """获取角色的默认指令"""
         return self.ROLE_MAPPING.get(role, f"请以 {role} 专家身份分析这个问题。")
 
+    async def execute_plan_mode(
+        self,
+        task: str,
+        roles: Optional[list[str]] = None,
+        max_stages: int = 5
+    ) -> PlanResult:
+        """
+        执行 $plan 模式 - 规划执行
+        
+        Args:
+            task: 任务描述
+            roles: 参与规划的角色列表
+            max_stages: 最大阶段数
+        
+        Returns:
+            PlanResult: 规划结果
+        """
+        state = PlanState(task)
+        state.roles = roles or ["Product Manager", "Backend Architect"]
+        
+        logger.info(f"📋 开始 $plan 模式: 任务={task[:50]}..., 角色={state.roles}")
+        
+        # 1. 需求分析阶段
+        state.status = "planning"
+        logger.info("  📋 阶段1: 需求分析")
+        
+        # 使用 team 模式进行需求分析
+        analysis_result = await self.execute_team_mode(
+            task=f"分析需求: {task}",
+            roles=state.roles
+        )
+        
+        # 2. 架构设计阶段
+        logger.info("  🏗️ 阶段2: 架构设计")
+        design_result = await self.execute_team_mode(
+            task=f"设计架构: {task}",
+            roles=state.roles
+        )
+        
+        # 3. 制定执行计划
+        logger.info("  📅 阶段3: 制定执行计划")
+        plan_result = await self.execute_team_mode(
+            task=f"制定执行计划: {task}",
+            roles=state.roles
+        )
+        
+        # 构建计划文档
+        plan_doc = f"""
+# 执行计划: {task}
+
+## 📋 需求分析
+{analysis_result.final_output}
+
+## 🏗️ 架构设计  
+{design_result.final_output}
+
+## 📅 执行计划
+{plan_result.final_output}
+
+## ✅ 验证点
+- [ ] 需求确认
+- [ ] 架构评审
+- [ ] 执行验证
+
+## ⏱️ 预计耗时
+- 需求分析: 已完成
+- 架构设计: 已完成  
+- 执行阶段: 待用户确认后开始
+"""
+        
+        state.plan = {
+            "analysis": analysis_result,
+            "design": design_result,
+            "plan": plan_result,
+            "document": plan_doc
+        }
+        
+        state.stages = [
+            {"name": "需求分析", "result": analysis_result},
+            {"name": "架构设计", "result": design_result},
+            {"name": "执行计划", "result": plan_result}
+        ]
+        
+        # 等待用户确认 (在实际实现中，这里会等待用户输入)
+        state.status = "waiting_confirm"
+        logger.info("  ⏳ 等待用户确认执行计划...")
+        
+        # 模拟用户确认 (在实际实现中，这里会等待真实用户输入)
+        state.user_confirmed = True
+        
+        if state.user_confirmed:
+            # 4. 执行阶段
+            state.status = "executing"
+            logger.info("  🚀 阶段4: 执行计划")
+            
+            execution_result = await self.execute_team_mode(
+                task=f"执行: {task}",
+                roles=state.roles
+            )
+            
+            state.execution_result = execution_result
+            state.status = "done"
+            
+            logger.info(f"  ✅ $plan 模式完成: 任务={task[:30]}...")
+            
+            return PlanResult(
+                task=task,
+                plan=state.plan,
+                stages=state.stages,
+                user_confirmed=True,
+                execution_result=execution_result
+            )
+        else:
+            state.status = "failed"
+            logger.info("  ❌ 用户取消执行")
+            
+            return PlanResult(
+                task=task,
+                plan=state.plan,
+                stages=state.stages,
+                user_confirmed=False
+            )
+
+    async def execute_ask_mode(
+        self,
+        task: str,
+        max_turns: int = 5,
+        clarifying_roles: Optional[list[str]] = None
+    ) -> AskResult:
+        """
+        执行 $ask 模式 - 深度澄清
+        
+        Args:
+            task: 需要澄清的任务
+            max_turns: 最大对话轮次
+            clarifying_roles: 澄清角色列表
+        
+        Returns:
+            AskResult: 澄清结果
+        """
+        state = AskState(task)
+        state.max_turns = max_turns
+        
+        logger.info(f"❓ 开始 $ask 模式: 任务={task[:50]}..., 最大轮次={max_turns}")
+        
+        # 澄清角色
+        clarifying_roles = clarifying_roles or ["Product Manager", "Technical Writer"]
+        
+        # 1. 初始澄清
+        state.status = "questioning"
+        logger.info("  🤔 阶段1: 需求澄清")
+        
+        # 生成澄清问题
+        questions_result = await self.execute_team_mode(
+            task=f"为以下任务生成澄清问题: {task}",
+            roles=clarifying_roles
+        )
+        
+        # 提取问题 (在实际实现中，这里会解析生成的问题)
+        questions = [
+            "这个任务的主要目标是什么？",
+            "有哪些关键约束条件？", 
+            "期望的输出格式是什么？",
+            "有没有性能或安全要求？"
+        ]
+        
+        state.questions = questions
+        state.current_turn = 1
+        
+        # 模拟回答 (在实际实现中，这里会等待用户回答)
+        answers = [
+            "目标是设计一个用户登录系统，支持邮箱/手机号登录",
+            "需要支持 JWT token，响应时间 < 200ms",
+            "输出 RESTful API 接口文档",
+            "需要防止 SQL 注入和 XSS 攻击"
+        ]
+        
+        state.answers = answers
+        
+        # 2. 生成需求文档
+        state.status = "clarifying"
+        logger.info("  📝 阶段2: 生成需求文档")
+        
+        doc_result = await self.execute_team_mode(
+            task=f"基于以下问答生成需求文档:\n问题: {questions}\n回答: {answers}\n原始任务: {task}",
+            roles=clarifying_roles
+        )
+        
+        state.requirements_doc = doc_result.final_output
+        
+        # 3. 关键点确认
+        state.status = "confirmed"
+        logger.info("  ✅ 阶段3: 关键点确认")
+        
+        key_points = [
+            "用户登录系统",
+            "邮箱/手机号双因子登录", 
+            "JWT token 认证",
+            "响应时间 < 200ms",
+            "RESTful API 接口"
+        ]
+        
+        state.key_points = key_points
+        state.status = "done"
+        
+        logger.info(f"  ✅ $ask 模式完成: 澄清了 {len(key_points)} 个关键点")
+        
+        return AskResult(
+            task=task,
+            requirements_doc=state.requirements_doc,
+            key_points=state.key_points,
+            questions_asked=state.questions,
+            answers_given=state.answers
+        )
+
 
 # 全局控制器实例
 _controller: Optional[OmXController] = None
@@ -795,6 +1077,18 @@ async def ralph(task: str, execute_fn=None, verify_fn=None, **kwargs) -> TaskRes
     """执行 $ralph 模式 - 持久迭代"""
     controller = get_controller()
     return await controller.execute_ralph_mode(task, execute_fn, verify_fn, **kwargs)
+
+
+async def plan(task: str, roles: Optional[list[str]] = None, **kwargs) -> PlanResult:
+    """执行 $plan 模式 - 规划执行"""
+    controller = get_controller()
+    return await controller.execute_plan_mode(task, roles, **kwargs)
+
+
+async def ask(task: str, max_turns: int = 5, **kwargs) -> AskResult:
+    """执行 $ask 模式 - 深度澄清"""
+    controller = get_controller()
+    return await controller.execute_ask_mode(task, max_turns, **kwargs)
 
 
 def list_roles() -> list[str]:

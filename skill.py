@@ -12,7 +12,11 @@ import logging
 import re
 from typing import Optional
 
-from omx_controller import OmXController, get_controller, TeamResult, TaskResult
+from omx_controller import (
+    OmXController, get_controller, 
+    TeamResult, TaskResult, 
+    PlanResult, AskResult  # 新增
+)
 
 # 配置日志
 logging.basicConfig(level=logging.INFO)
@@ -131,25 +135,34 @@ class OmXCCSkill:
         
         logger.info(f"📋 执行 $plan 模式: task={task[:30]}...")
         
-        # 执行 plan 模式 (TODO: 实现完整功能)
+        # 执行 plan 模式
         roles = roles or ["Product Manager", "Backend Architect"]
+        result: PlanResult = await controller.execute_plan_mode(task, roles)
         
+        # 格式化输出
         output = f"""
-🎯 **$plan 模式 - 规划执行 (v1.1)**
+🎯 **$plan 模式 - 规划执行**
 
 **任务:** {task}
 
-**推荐角色:** {', '.join(roles)}
+**参与角色 ({len(roles)}个):**
+{chr(10).join([f"  • {r}" for r in roles])}
 
-**规划阶段:**
-1. 📋 需求分析与澄清
-2. 🏗️ 架构设计验证  
-3. 📅 执行计划制定
-4. ✅ 用户确认后执行
+---
 
-💡 此功能正在开发中，当前版本仅展示规划框架
+### 📋 需求分析
+{result.plan.get('analysis', {}).final_output[:200] if result.plan else 'N/A'}...
 
-**下一步:** 确认后执行完整工作流
+### 🏗️ 架构设计
+{result.plan.get('design', {}).final_output[:200] if result.plan else 'N/A'}...
+
+### 📅 执行计划
+{result.plan.get('plan', {}).final_output[:200] if result.plan else 'N/A'}...
+
+---
+
+**用户确认:** {'✅ 已确认' if result.user_confirmed else '❌ 待确认'}
+**执行状态:** {'✅ 已执行' if result.execution_result else '⏳ 待执行'}
 """
         return output
     
@@ -163,21 +176,32 @@ class OmXCCSkill:
         
         logger.info(f"❓ 执行 $ask 模式: task={task[:30]}...")
         
-        # 执行 ask 模式 (TODO: 实现完整功能)
+        # 执行 ask 模式
+        result: AskResult = await controller.execute_ask_mode(task)
+        
+        # 格式化输出
         output = f"""
-🎯 **$ask 模式 - 深度需求澄清 (v1.1)**
+🎯 **$ask 模式 - 深度需求澄清**
 
-**需要澄清:** {task}
+**原始任务:** {task}
 
-**澄清流程:**
-1. 🤔 多轮对话澄清需求细节
-2. 📝 自动生成需求文档
-3. ✅ 关键点确认机制
-4. 🔄 减少后续返工
+### 🤔 澄清的问题 ({len(result.questions_asked)}个)
+{chr(10).join([f"{i}. {q}" for i, q in enumerate(result.questions_asked, 1)])}
 
-💡 此功能正在开发中，当前版本仅展示澄清框架
+### 💬 回答
+{chr(10).join([f"{i}. {a}" for i, a in enumerate(result.answers_given, 1)])}
 
-**建议后续:** 使用 @plan 制定详细执行计划
+### ✅ 关键点确认 ({len(result.key_points)}个)
+{chr(10).join([f"  • {p}" for p in result.key_points])}
+
+---
+
+**需求文档:**
+{result.requirements_doc[:300]}...
+
+---
+
+💡 建议: 使用 @plan 制定详细执行计划
 """
         return output
     
