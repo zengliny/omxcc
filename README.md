@@ -8,14 +8,14 @@
 
 ## 🎯 简介
 
-OmXCC Controller 是 OpenClaw 原生的多代理协作工作流框架，从 omx_controller 1.0 升级而来：
+OmXCC Controller 是 OpenClaw 原生的多代理协作工作流框架 v1.1，从 omx_controller 1.0 升级而来：
 
 - **$team 模式**: 多代理并行协作，交叉验证结果
 - **$ralph 模式**: 持久执行循环，迭代直到成功
-- **$plan 模式 (NEW)**: 计划制定 → 验证 → 执行
-- **$ask 模式 (NEW)**: 深度需求澄清，多轮对话
+- **$plan 模式**: 计划制定 → 验证 → 执行
+- **$ask 模式**: 深度需求澄清，多轮对话
 
-## ✨ 特性 (v1.1 新增)
+## ✨ 特性 (v1.1)
 
 ### $team 模式 - 多代理并行
 - 同时启动多个专业代理角色
@@ -29,33 +29,39 @@ OmXCC Controller 是 OpenClaw 原生的多代理协作工作流框架，从 omx_
 - 失败自动回滚重试
 - 最大次数保护防止无限循环
 
-### $plan 模式 (NEW) - 规划执行
+### $plan 模式 - 规划执行 (NEW)
 - 先制定详细执行计划
 - 用户确认后执行
 - 支持 DAG 依赖编排
 - 阶段性验证点
 
-### $ask 模式 (NEW) - 深度澄清
+### $ask 模式 - 深度澄清 (NEW)
 - 多轮对话澄清需求
 - 自动生成需求文档
 - 关键点确认机制
 - 减少返工
 
-### 角色池
-- 内置 15+ 专业角色
-- 兼容 agency-agents 56个角色库
-- 快速调用，灵活配置
+### 新增模块
+
+| 模块 | 说明 |
+|------|------|
+| `workflow_state.py` | 工作流状态持久化 |
+| `monitoring.py` | 监控和告警 |
+| `dag_workflow.py` | DAG 工作流编排 |
 
 ## 🚀 快速开始
+
+### 安装
+
+```bash
+cd ~/.openclaw/workspace
+git clone https://github.com/zengliny/omxcc.git
+```
 
 ### 使用方式
 
 ```python
 from omx_controller import team, ralph, plan, ask, list_roles
-
-# 列出所有可用角色
-roles = list_roles()
-print(roles)
 
 # $team 模式 - 多代理并行
 result = await team(
@@ -80,48 +86,54 @@ result = await ask(
     task="帮我梳理一下需求",
     max_turns=5
 )
+
+# DAG 工作流 (NEW)
+from dag_workflow import DAGWorkflowExecutor
+executor = DAGWorkflowExecutor(controller)
+executor.define_workflow("项目设计", "描述", stages=[
+    {"id": "s1", "name": "需求", "roles": ["PM"], "task": "分析需求: {task}", "dependencies": []},
+    {"id": "s2", "name": "架构", "roles": ["Architect"], "task": "设计架构", "dependencies": ["s1"]}
+])
+result = await executor.execute({"task": "用户系统"})
 ```
 
 ### 在 OpenClaw 中使用
 
 ```
-用户: @team [CodeReviewer,SecurityEngineer] 审查这段代码
-→ 自动分配给2个角色并行分析
-→ 合并结果 → 输出完整报告
-
-用户: @ralph 修复这个Bug
-→ 自动迭代修复 → 验证 → 失败继续 → 成功输出
-
-用户: @plan 设计一个用户登录系统
-→ 先输出执行计划 → 用户确认 → 自动执行
-
-用户: @ask 帮我梳理一下需求
-→ 多轮对话澄清 → 生成需求文档
+@team [CodeReviewer,SecurityEngineer] 审查代码
+@ralph 修复这个Bug
+@plan 设计一个用户登录系统    # (NEW)
+@ask 帮我梳理需求细节          # (NEW)
 ```
 
-## 📖 文档
+### 监控和状态
 
-- [SKILL.md](./SKILL.md) - Skill 完整说明
-- [API 文档](./omx_controller.py) - Python API
-- [升级说明](./UPGRADE.md) - 从 1.0 升级指南
+```python
+from workflow_state import save_workflow_state, load_workflow_state, get_workflow_stats
+from monitoring import track_workflow_start, track_workflow_end, get_stats
 
-## 🏗️ 架构
+# 状态管理
+save_workflow_state("wf-001", "plan", "设计系统", "completed")
+stats = get_workflow_stats()
+
+# 监控
+track_workflow_start("wf-001", "team", "分析代码")
+# ... 执行任务 ...
+track_workflow_end("wf-001", "completed")
+```
+
+## 📁 项目结构
 
 ```
-┌─────────────────────────────────────┐
-│  OmXCC Controller v1.1 (Skill)      │
-└──────────────┬──────────────────────┘
-               │
-    ┌──────────┼──────────┐
-    ▼          ▼          ▼
-$team      $ralph      $plan
-(并行)     (迭代)      (规划)
-    │          │          │
-    └──────────┼──────────┘
-               ▼
-┌─────────────────────────────────────┐
-│  agency-agents 角色池 (56+ 角色)    │
-└─────────────────────────────────────┘
+omxcc/
+├── omx_controller.py     # 核心控制器 (team/ralph/plan/ask)
+├── skill.py              # Skill 入口
+├── workflow_state.py     # 状态持久化 (NEW)
+├── monitoring.py         # 监控告警 (NEW)
+├── dag_workflow.py       # DAG 编排 (NEW)
+├── test_*.py             # 测试文件
+├── SKILL.md              # Skill 定义
+└── README.md             # 本文档
 ```
 
 ## 🤝 贡献
@@ -136,5 +148,4 @@ MIT License
 
 **作者:** OpenClaw Team  
 **版本:** 1.1.0  
-**日期:** 2026-04-05  
-**基于:** omx_controller v1.0.0
+**日期:** 2026-04-05
