@@ -28,6 +28,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Callable, Optional
 import traceback
+import requests
 
 # 导入新模块
 from workflow_state import save_workflow_state, load_workflow_state, get_state_manager
@@ -344,6 +345,12 @@ class OmXController:
         self.max_delay = max_delay
         # 使用全局的 AGENT_ROLES 作为角色映射
         self.ROLE_MAPPING = AGENT_ROLES
+        
+        # LLM API 配置 (支持环境变量覆盖)
+        self.api_url = os.environ.get("OMX_API_URL", "https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions")
+        self.api_key = os.environ.get("OMX_API_KEY", "")
+        self.default_model = os.environ.get("OMX_MODEL", "minimax-m2.5")
+        
         logger.info(f"OmX Controller 初始化完成 (max_agents={max_parallel_agents}, max_iterations={max_iterations}, retries={max_retries})")
     
     async def execute_with_retry(
@@ -449,6 +456,46 @@ class OmXController:
         """解析 @ralph 命令"""
         return command.replace('@ralph', '').strip()
     
+    async def _call_llm(self, role: str, task: str) -> str:
+        """调用 LLM API"""
+        url = self.api_url
+        api_key = self.api_key
+        
+        # 获取角色定义 - 支持两种格式
+        role_info = AGENT_ROLES.get(role, {})
+        if isinstance(role_info, str):
+            # 简单格式: "目录名" -> 使用角色名作为提示
+            role_prompt = f"你是 {role} 专家。请根据你的专业角色提供专业建议。"
+        else:
+            # 完整格式: {"prompt": "...", "description": "..."}
+            role_prompt = role_info.get('prompt', f'你是 {role} 专家')
+        
+        messages = [
+            {"role": "system", "content": role_prompt},
+            {"role": "user", "content": f"任务: {task}\n\n请根据你的专业角色提供专业建议。"}
+        ]
+        
+        try:
+            resp = requests.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json"
+                },
+                json={
+                    "model": self.default_model,
+                    "messages": messages,
+                    "temperature": 0.7,
+                    "max_tokens": 2048
+                },
+                timeout=60
+            )
+            result = resp.json()
+            return result['choices'][0]['message']['content']
+        except Exception as e:
+            logger.warning(f"LLM API 调用失败: {e}, 使用备用方案")
+            return f"[{role}] 分析完成 (API 不可用: {e})"
+
     async def _execute_single_role_async(self, role: str, task: str, custom_instruction: Optional[str] = None) -> TaskResult:
         """
         执行单个角色的任务（带超时和重试）
@@ -498,10 +545,8 @@ class OmXController:
             try:
                 # 使用 asyncio.timeout 控制超时
                 async with asyncio.timeout(self.timeout_per_task):
-                    # 这里模拟实际执行（后续接入真实 API）
-                    await asyncio.sleep(0.1)  # 模拟 API 调用
-                    
-                    output = f"[{role}] 分析完成"
+                    # 调用真实 LLM API
+                    output = await self._call_llm(role, task)
                     duration = int((time.time() - start) * 1000)
                     
                     return TaskResult(

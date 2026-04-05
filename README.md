@@ -1,151 +1,164 @@
-# OpenClaw OmXCC Controller
+# OmXCC - Multi-Agent Software Development Assistant
 
-> OmXCC (OmX Controller Enhanced) - 多代理协作工作流框架 v1.1
+OmXCC (Omni-X Code Controller) 是一个多代理软件开发助手，支持团队协作、迭代优化和 DAG 工作流。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
-[![OpenClaw](https://img.shields.io/badge/OpenClaw-2026.4+-green.svg)](https://github.com/openclaw/openclaw)
+## 功能特性
 
-## 🎯 简介
+| 模式 | 命令 | 说明 |
+|------|------|------|
+| **$plan** | @plan | 规划 → 确认 → 执行 |
+| **$team** | @team | 多代理并行协作 |
+| **$ralph** | @ralph | 迭代优化执行 |
+| **$ask** | @ask | 深度需求澄清 |
 
-OmXCC Controller 是 OpenClaw 原生的多代理协作工作流框架 v1.1，从 omx_controller 1.0 升级而来：
+## 快速开始
 
-- **$team 模式**: 多代理并行协作，交叉验证结果
-- **$ralph 模式**: 持久执行循环，迭代直到成功
-- **$plan 模式**: 计划制定 → 验证 → 执行
-- **$ask 模式**: 深度需求澄清，多轮对话
-
-## ✨ 特性 (v1.1)
-
-### $team 模式 - 多代理并行
-- 同时启动多个专业代理角色
-- 交叉验证不同角色的输出
-- 自动合并生成最优解决方案
-- 支持 2-10 个代理并行
-
-### $ralph 模式 - 持久迭代
-- 循环执行直到达成目标
-- 每次迭代后自动验证
-- 失败自动回滚重试
-- 最大次数保护防止无限循环
-
-### $plan 模式 - 规划执行 (NEW)
-- 先制定详细执行计划
-- 用户确认后执行
-- 支持 DAG 依赖编排
-- 阶段性验证点
-
-### $ask 模式 - 深度澄清 (NEW)
-- 多轮对话澄清需求
-- 自动生成需求文档
-- 关键点确认机制
-- 减少返工
-
-### 新增模块
-
-| 模块 | 说明 |
-|------|------|
-| `workflow_state.py` | 工作流状态持久化 |
-| `monitoring.py` | 监控和告警 |
-| `dag_workflow.py` | DAG 工作流编排 |
-
-## 🚀 快速开始
-
-### 安装
+### 1. 环境配置
 
 ```bash
-cd ~/.openclaw/workspace
+# 克隆项目
 git clone https://github.com/zengliny/omxcc.git
+cd omxcc
+
+# 安装依赖
+pip install requests aiofiles
 ```
 
-### 使用方式
+### 2. 配置 LLM API
+
+```bash
+# 方式一：环境变量（推荐）
+export OMX_API_KEY="your-api-key-here"
+export OMX_API_URL="https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions"
+export OMX_MODEL="minimax-m2.5"
+
+# 方式二：在代码中配置
+controller = OmXController()
+controller.api_key = "your-api-key"
+controller.api_url = "your-api-url"
+controller.default_model = "your-model"
+```
+
+### 3. 基本使用
 
 ```python
-from omx_controller import team, ralph, plan, ask, list_roles
+import asyncio
+from omx_controller import OmXController, TaskNode
 
-# $team 模式 - 多代理并行
-result = await team(
-    task="优化这段Python代码",
-    roles=["Code Reviewer", "Backend Architect", "Security Engineer"]
-)
+async def main():
+    # 方式一：$plan 模式
+    controller = OmXController(max_parallel_agents=5)
+    result = await controller.execute_plan_mode(
+        task="设计一个用户登录系统",
+        roles=["Product Manager", "Backend Architect"]
+    )
+    print(result.output)
+    
+    # 方式二：$team 模式（并行）
+    result = await controller.execute_team_mode(
+        task="规划 omxcc 1.2 发展方向",
+        roles=["PM", "Architect", "AI Engineer"]
+    )
+    
+    # 方式三：DAG 工作流（依赖链）
+    tasks = [
+        TaskNode(id="pm", role="Product Manager", task="...", dependencies=[]),
+        TaskNode(id="arch", role="Backend Architect", task="...", dependencies=["pm"]),
+    ]
+    result = await controller.execute_team_mode_with_dag(tasks)
 
-# $ralph 模式 - 持久迭代
-result = await ralph(
-    task="修复这个Bug",
-    max_iterations=5
-)
-
-# $plan 模式 - 规划执行 (NEW)
-result = await plan(
-    task="设计一个用户系统",
-    roles=["Product Manager", "Backend Architect"]
-)
-
-# $ask 模式 - 深度澄清 (NEW)
-result = await ask(
-    task="帮我梳理一下需求",
-    max_turns=5
-)
-
-# DAG 工作流 (NEW)
-from dag_workflow import DAGWorkflowExecutor
-executor = DAGWorkflowExecutor(controller)
-executor.define_workflow("项目设计", "描述", stages=[
-    {"id": "s1", "name": "需求", "roles": ["PM"], "task": "分析需求: {task}", "dependencies": []},
-    {"id": "s2", "name": "架构", "roles": ["Architect"], "task": "设计架构", "dependencies": ["s1"]}
-])
-result = await executor.execute({"task": "用户系统"})
+asyncio.run(main())
 ```
 
-### 在 OpenClaw 中使用
+## API 参考
 
-```
-@team [CodeReviewer,SecurityEngineer] 审查代码
-@ralph 修复这个Bug
-@plan 设计一个用户登录系统    # (NEW)
-@ask 帮我梳理需求细节          # (NEW)
-```
-
-### 监控和状态
+### OmXController
 
 ```python
-from workflow_state import save_workflow_state, load_workflow_state, get_workflow_stats
-from monitoring import track_workflow_start, track_workflow_end, get_stats
-
-# 状态管理
-save_workflow_state("wf-001", "plan", "设计系统", "completed")
-stats = get_workflow_stats()
-
-# 监控
-track_workflow_start("wf-001", "team", "分析代码")
-# ... 执行任务 ...
-track_workflow_end("wf-001", "completed")
+controller = OmXController(
+    max_parallel_agents=5,   # 最大并行代理数
+    max_iterations=10,        # 最大迭代次数
+    timeout_per_task=300,     # 单任务超时（秒）
+    max_retries=3             # 最大重试次数
+)
 ```
 
-## 📁 项目结构
+### 主要方法
+
+| 方法 | 说明 |
+|------|------|
+| `execute_plan_mode(task, roles)` | 执行规划模式 |
+| `execute_team_mode(task, roles)` | 执行团队并行模式 |
+| `execute_team_mode_with_dag(tasks)` | 执行 DAG 工作流 |
+| `execute_ralph_mode(task, execute_fn, verify_fn)` | 执行迭代模式 |
+| `execute_ask_mode(task, max_turns)` | 执行需求澄清模式 |
+
+## 项目结构
 
 ```
 omxcc/
-├── omx_controller.py     # 核心控制器 (team/ralph/plan/ask)
-├── skill.py              # Skill 入口
-├── workflow_state.py     # 状态持久化 (NEW)
-├── monitoring.py         # 监控告警 (NEW)
-├── dag_workflow.py       # DAG 编排 (NEW)
-├── test_*.py             # 测试文件
-├── SKILL.md              # Skill 定义
-└── README.md             # 本文档
+├── omx_controller.py    # 核心控制器
+├── skill.py             # 角色定义
+├── dag_workflow.py      # DAG 工作流
+├── workflow_state.py   # 状态管理
+├── monitoring.py       # 监控告警
+├── test_plan_ask.py    # 测试用例
+└── README.md           # 说明文档
 ```
 
-## 🤝 贡献
+## 使用示例
 
-欢迎提交 Issue 和 Pull Request！
+### 团队协作规划
 
-## 📝 许可证
+```python
+# 多角色团队规划
+roles = [
+    "Product Manager",      # 产品规划
+    "Backend Architect",    # 架构设计
+    "AI Engineer",          # AI 能力
+    "DevOps Automator",     # 自动化部署
+    "Security Engineer"     # 安全设计
+]
+result = await controller.execute_team_mode(
+    task="规划 omxcc 1.2 版本发展方向",
+    roles=roles
+)
+```
 
-MIT License
+### DAG 依赖执行
+
+```python
+tasks = [
+    # PM 最先执行，无依赖
+    TaskNode(id="pm", role="Product Manager", task=task, dependencies=[]),
+    # 架构师依赖 PM
+    TaskNode(id="arch", role="Backend Architect", task=task, dependencies=["pm"]),
+    # AI 依赖架构
+    TaskNode(id="ai", role="AI Engineer", task=task, dependencies=["arch"]),
+    # DevOps 和 Security 依赖架构
+    TaskNode(id="devops", role="DevOps Automator", task=task, dependencies=["arch"]),
+    TaskNode(id="sec", role="Security Engineer", task=task, dependencies=["ai", "arch"]),
+]
+result = await controller.execute_team_mode_with_dag(tasks)
+```
+
+## 配置说明
+
+### 环境变量
+
+| 变量 | 说明 | 默认值 |
+|------|------|--------|
+| `OMX_API_KEY` | LLM API 密钥 | (必填) |
+| `OMX_API_URL` | API 端点 URL | 火山引擎 |
+| `OMX_MODEL` | 模型名称 | minimax-m2.5 |
+
+### 支持的模型
+
+- MiniMax M2.5
+- Claude 3.5
+- GPT-4
+- 其他 OpenAI 兼容 API
 
 ---
 
-**作者:** OpenClaw Team  
-**版本:** 1.1.0  
-**日期:** 2026-04-05
+**注意**：请勿将 API 密钥提交到版本控制系统。使用环境变量或配置文件管理敏感信息。
