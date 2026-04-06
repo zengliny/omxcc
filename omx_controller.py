@@ -1,26 +1,35 @@
 """
 OpenClaw OmX Controller - 多代理协作工作流核心引擎
 
-实现两种核心模式：
+实现核心模式：
 1. $team: 多代理并行协作
 2. $ralph: 持久执行循环
+3. $plan: 规划执行模式
+4. $ask: 深度需求澄清
+5. $professional: 5专业角色协作 (1.3 新增)
 
-特性（2026-04-04 增强）：
-- 错误处理机制
-- 资源清理机制
-- 与 agency-agents 56个角色深度集成
-- 真实子代理调用
+版本: 1.3.0 (2026-04-06)
+
+特性（1.3 版本增强）：
+- API超时优化（60s → 120s）
+- 备用API支持
+- 改进的指数退避重试机制
+- 精细的错误处理和日志记录
+- 新增5专业角色协作模式（PM、架构师、AI工程师、DevOps、安全）
+- 与 agency-agents 162个角色深度集成
 - 熔断机制
+- 状态管理和监控
 
 作者: OpenClaw Team
 日期: 2026-04-03
-更新: 2026-04-04
+更新: 2026-04-06
 """
 
 import asyncio
 import json
 import logging
 import os
+import random
 import time
 import uuid
 from dataclasses import dataclass, field, asdict
@@ -350,8 +359,16 @@ class OmXController:
         self.api_url = os.environ.get("OMX_API_URL", "https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions")
         self.api_key = os.environ.get("OMX_API_KEY", "")
         self.default_model = os.environ.get("OMX_MODEL", "minimax-m2.5")
-        
-        logger.info(f"OmX Controller 初始化完成 (max_agents={max_parallel_agents}, max_iterations={max_iterations}, retries={max_retries})")
+        self.api_timeout = 120  # 增加超时时间到120秒
+
+        # 备用API列表
+        self.backup_apis = [
+            # 可以添加备用API配置
+            # {"url": "https://api.openai.com/v1/chat/completions", "key": os.environ.get("OPENAI_API_KEY")},
+            # {"url": "https://api.anthropic.com/v1/messages", "key": os.environ.get("ANTHROPIC_API_KEY")},
+        ]
+
+        logger.info(f"OmX Controller 初始化完成 (max_agents={max_parallel_agents}, max_iterations={max_iterations}, retries={max_retries}, timeout={self.api_timeout}s)")
     
     async def execute_with_retry(
         self,
@@ -456,11 +473,11 @@ class OmXController:
         """解析 @ralph 命令"""
         return command.replace('@ralph', '').strip()
     
-    async def _call_llm(self, role: str, task: str) -> str:
-        """调用 LLM API"""
-        url = self.api_url
-        api_key = self.api_key
-        
+    async def _call_llm_api(self, role: str, task: str, api_config: dict) -> str:
+        """调用LLM API（带超时和重试）"""
+        url = api_config["url"]
+        key = api_config["key"]
+
         # 获取角色定义 - 支持两种格式
         role_info = AGENT_ROLES.get(role, {})
         if isinstance(role_info, str):
@@ -469,31 +486,68 @@ class OmXController:
         else:
             # 完整格式: {"prompt": "...", "description": "..."}
             role_prompt = role_info.get('prompt', f'你是 {role} 专家')
-        
+
         messages = [
             {"role": "system", "content": role_prompt},
             {"role": "user", "content": f"任务: {task}\n\n请根据你的专业角色提供专业建议。"}
         ]
-        
+
+        for attempt in range(self.max_retries + 1):
+            try:
+                resp = requests.post(
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {key}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": self.default_model,
+                        "messages": messages,
+                        "temperature": 0.7,
+                        "max_tokens": 2048
+                    },
+                    timeout=self.api_timeout
+                )
+
+                if resp.status_code == 200:
+                    result = resp.json()
+                    return result['choices'][0]['message']['content']
+                else:
+                    logger.warning(f"API返回错误: {resp.status_code} - {resp.text[:100]}")
+
+            except requests.Timeout:
+                logger.warning(f"API超时 (尝试 {attempt + 1}/{self.max_retries + 1})")
+            except requests.exceptions.RequestException as e:
+                logger.warning(f"API调用失败: {e}")
+
+            # 最后一次重试失败
+            if attempt == self.max_retries:
+                raise Exception(f"API调用失败，已重试 {self.max_retries} 次")
+
+            # 等待后重试
+            await asyncio.sleep(2 ** attempt)  # 指数退避
+
+    async def _call_llm(self, role: str, task: str) -> str:
+        """调用 LLM API（支持主API和备用API）"""
         try:
-            resp = requests.post(
-                url,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": self.default_model,
-                    "messages": messages,
-                    "temperature": 0.7,
-                    "max_tokens": 2048
-                },
-                timeout=60
-            )
-            result = resp.json()
-            return result['choices'][0]['message']['content']
+            # 首先尝试主API
+            return await self._call_llm_api(role, task, {
+                "url": self.api_url,
+                "key": self.api_key
+            })
         except Exception as e:
-            logger.warning(f"LLM API 调用失败: {e}, 使用备用方案")
+            # 尝试备用API
+            for backup_api in self.backup_apis:
+                try:
+                    result = await self._call_llm_api(role, task, backup_api)
+                    logger.info(f"✅ 使用备用API成功")
+                    return result
+                except Exception as backup_error:
+                    logger.warning(f"备用API也失败: {backup_error}")
+                    continue
+
+            # 所有API都失败，使用备用方案
+            logger.warning(f"所有API调用失败: {e}, 使用备用方案")
             return f"[{role}] 分析完成 (API 不可用: {e})"
 
     async def _execute_single_role_async(self, role: str, task: str, custom_instruction: Optional[str] = None) -> TaskResult:
@@ -889,6 +943,51 @@ DAG 团队协作完成：
         """获取角色的默认指令"""
         return self.ROLE_MAPPING.get(role, f"请以 {role} 专家身份分析这个问题。")
 
+    async def execute_single_task(self, role: str, task: str) -> TaskResult:
+        """执行单个任务（带备用API支持）"""
+        import time
+        start_time = time.time()
+
+        try:
+            # 首先尝试主API
+            output = await self._call_llm_api(role, task, {
+                "url": self.api_url,
+                "key": self.api_key
+            })
+
+            return TaskResult(
+                success=True,
+                output=output,
+                agent_role=role,
+                duration_ms=int((time.time() - start_time) * 1000)
+            )
+
+        except Exception as e:
+            # 尝试备用API
+            for backup_api in self.backup_apis:
+                try:
+                    output = await self._call_llm_api(role, task, backup_api)
+                    logger.info(f"✅ 使用备用API成功")
+
+                    return TaskResult(
+                        success=True,
+                        output=output,
+                        agent_role=role,
+                        duration_ms=int((time.time() - start_time) * 1000)
+                    )
+                except Exception as backup_error:
+                    logger.warning(f"备用API也失败: {backup_error}")
+                    continue
+
+            # 所有API都失败
+            return TaskResult(
+                success=False,
+                output="",
+                agent_role=role,
+                error=str(e),
+                duration_ms=int((time.time() - start_time) * 1000)
+            )
+
     async def execute_plan_mode(
         self,
         task: str,
@@ -1012,6 +1111,46 @@ DAG 团队协作完成：
                 user_confirmed=False
             )
 
+    async def execute_professional_team(
+        self,
+        task: str,
+        custom_instructions: Optional[dict[str, str]] = None
+    ) -> TeamResult:
+        """
+        执行 1.3 版本新增的 5 个专业角色协作模式
+
+        包含角色:
+        - Product Manager (产品经理)
+        - Backend Architect (架构师)
+        - AI Engineer (AI 工程师)
+        - DevOps Automator (DevOps 工程师)
+        - Security Engineer (安全工程师)
+
+        Args:
+            task: 任务描述
+            custom_instructions: 自定义指令
+
+        Returns:
+            TeamResult: 团队协作结果
+        """
+        professional_roles = [
+            "Product Manager",
+            "Backend Architect",
+            "AI Engineer",
+            "DevOps Automator",
+            "Security Engineer"
+        ]
+
+        logger.info(f"👥 开始 5 专业角色协作模式: 任务={task[:50]}...")
+        logger.info(f"   角色列表: {', '.join(professional_roles)}")
+
+        # 调用标准 team 模式执行
+        return await self.execute_team_mode(
+            task=task,
+            roles=professional_roles,
+            custom_instructions=custom_instructions
+        )
+
     async def execute_ask_mode(
         self,
         task: str,
@@ -1020,44 +1159,44 @@ DAG 团队协作完成：
     ) -> AskResult:
         """
         执行 $ask 模式 - 深度澄清
-        
+
         Args:
             task: 需要澄清的任务
             max_turns: 最大对话轮次
             clarifying_roles: 澄清角色列表
-        
+
         Returns:
             AskResult: 澄清结果
         """
         state = AskState(task)
         state.max_turns = max_turns
-        
+
         logger.info(f"❓ 开始 $ask 模式: 任务={task[:50]}..., 最大轮次={max_turns}")
-        
+
         # 澄清角色
         clarifying_roles = clarifying_roles or ["Product Manager", "Technical Writer"]
-        
+
         # 1. 初始澄清
         state.status = "questioning"
         logger.info("  🤔 阶段1: 需求澄清")
-        
+
         # 生成澄清问题
         questions_result = await self.execute_team_mode(
             task=f"为以下任务生成澄清问题: {task}",
             roles=clarifying_roles
         )
-        
+
         # 提取问题 (在实际实现中，这里会解析生成的问题)
         questions = [
             "这个任务的主要目标是什么？",
-            "有哪些关键约束条件？", 
+            "有哪些关键约束条件？",
             "期望的输出格式是什么？",
             "有没有性能或安全要求？"
         ]
-        
+
         state.questions = questions
         state.current_turn = 1
-        
+
         # 模拟回答 (在实际实现中，这里会等待用户回答)
         answers = [
             "目标是设计一个用户登录系统，支持邮箱/手机号登录",
@@ -1065,37 +1204,37 @@ DAG 团队协作完成：
             "输出 RESTful API 接口文档",
             "需要防止 SQL 注入和 XSS 攻击"
         ]
-        
+
         state.answers = answers
-        
+
         # 2. 生成需求文档
         state.status = "clarifying"
         logger.info("  📝 阶段2: 生成需求文档")
-        
+
         doc_result = await self.execute_team_mode(
             task=f"基于以下问答生成需求文档:\n问题: {questions}\n回答: {answers}\n原始任务: {task}",
             roles=clarifying_roles
         )
-        
+
         state.requirements_doc = doc_result.final_output
-        
+
         # 3. 关键点确认
         state.status = "confirmed"
         logger.info("  ✅ 阶段3: 关键点确认")
-        
+
         key_points = [
             "用户登录系统",
-            "邮箱/手机号双因子登录", 
+            "邮箱/手机号双因子登录",
             "JWT token 认证",
             "响应时间 < 200ms",
             "RESTful API 接口"
         ]
-        
+
         state.key_points = key_points
         state.status = "done"
-        
+
         logger.info(f"  ✅ $ask 模式完成: 澄清了 {len(key_points)} 个关键点")
-        
+
         return AskResult(
             task=task,
             requirements_doc=state.requirements_doc,
@@ -1141,6 +1280,12 @@ async def ask(task: str, max_turns: int = 5, **kwargs) -> AskResult:
     """执行 $ask 模式 - 深度澄清"""
     controller = get_controller()
     return await controller.execute_ask_mode(task, max_turns, **kwargs)
+
+
+async def professional_team(task: str, **kwargs) -> TeamResult:
+    """执行 5 专业角色协作模式 - omxcc 1.3 新增功能"""
+    controller = get_controller()
+    return await controller.execute_professional_team(task, **kwargs)
 
 
 def list_roles() -> list[str]:
