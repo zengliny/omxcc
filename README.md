@@ -1,15 +1,30 @@
-# OmXCC - Multi-Agent Software Development Assistant
+# 🚀 OmXCC - OpenClaw 多代理协作工作流引擎
 
-OmXCC (Omni-X Code Controller) 是一个多代理软件开发助手，支持团队协作、迭代优化和 DAG 工作流。
+![Version](https://img.shields.io/badge/version-1.3.0-blue.svg)
+![Python](https://img.shields.io/badge/python-3.8+-green.svg)
+![License](https://img.shields.io/badge/license-MIT-yellow.svg)
 
-## 功能特性
+> **让 AI 团队像真人一样协作完成复杂任务**
 
-| 模式 | 命令 | 说明 |
-|------|------|------|
-| **$plan** | @plan | 规划 → 确认 → 执行 |
-| **$team** | @team | 多代理并行协作 |
-| **$ralph** | @ralph | 迭代优化执行 |
-| **$ask** | @ask | 深度需求澄清 |
+OmXCC (Omni-X Code Controller) 是一个强大的多代理协作工作流引擎，通过多种工作模式实现 AI 驱动的软件开发协作，让多个专业 AI 角色自动协作完成复杂任务。
+
+## ✨ 功能特性
+
+| 模式 | 命令 | 说明 | 版本 |
+|------|------|------|------|
+| **$plan** | @plan | 规划 → 确认 → 执行 | 1.0+ |
+| **$team** | @team | 多代理并行协作 | 1.0+ |
+| **$ralph** | @ralph | 迭代优化执行 | 1.0+ |
+| **$ask** | @ask | 深度需求澄清 | 1.1+ |
+| **$professional** | @professional | 5 专业角色协作（PM、架构师、AI、DevOps、安全） | 1.3+ |
+
+## 🔧 1.3 版本新增特性
+- ⏱️ API 超时优化（60s → 120s）
+- 🔄 改进指数退避重试机制
+- 🛡️ 备用 API 支持，主 API 失败时自动切换
+- 📊 更精细的错误类型处理和日志记录
+- ✨ 新增 `execute_single_task()` 方法，支持单个角色快速执行
+- ✨ 新增 `professional_team()` 便捷 API，一键调用 5 专业角色协作
 
 ## 快速开始
 
@@ -43,7 +58,7 @@ controller.default_model = "your-model"
 
 ```python
 import asyncio
-from omx_controller import OmXController, TaskNode
+from omx_controller import OmXController, TaskNode, professional_team
 
 async def main():
     # 方式一：$plan 模式
@@ -67,6 +82,13 @@ async def main():
     ]
     result = await controller.execute_team_mode_with_dag(tasks)
 
+    # 方式四：5 专业角色协作（1.3 新功能）⭐
+    # 只需一行代码，自动调用 5 个专业角色协作完成复杂任务
+    result = await professional_team(
+        "设计一个 AI 驱动的用户反馈分析系统，支持自动分类、情感分析和趋势预测"
+    )
+    print(result.final_output)
+
 asyncio.run(main())
 ```
 
@@ -85,13 +107,25 @@ controller = OmXController(
 
 ### 主要方法
 
-| 方法 | 说明 |
-|------|------|
-| `execute_plan_mode(task, roles)` | 执行规划模式 |
-| `execute_team_mode(task, roles)` | 执行团队并行模式 |
-| `execute_team_mode_with_dag(tasks)` | 执行 DAG 工作流 |
-| `execute_ralph_mode(task, execute_fn, verify_fn)` | 执行迭代模式 |
-| `execute_ask_mode(task, max_turns)` | 执行需求澄清模式 |
+| 方法 | 说明 | 版本 |
+|------|------|------|
+| `execute_plan_mode(task, roles)` | 执行规划模式 | 1.0+ |
+| `execute_team_mode(task, roles)` | 执行团队并行模式 | 1.0+ |
+| `execute_team_mode_with_dag(tasks)` | 执行 DAG 工作流 | 1.0+ |
+| `execute_ralph_mode(task, execute_fn, verify_fn)` | 执行迭代模式 | 1.0+ |
+| `execute_ask_mode(task, max_turns)` | 执行需求澄清模式 | 1.1+ |
+| `execute_professional_team(task)` | 执行 5 专业角色协作模式 | 1.3+ |
+| `execute_single_task(role, task)` | 执行单个角色任务 | 1.3+ |
+
+### 便捷 API
+
+| 函数 | 说明 | 版本 |
+|------|------|------|
+| `team(task, roles)` | 多代理并行协作 | 1.0+ |
+| `ralph(task, execute_fn, verify_fn)` | 持久迭代执行 | 1.0+ |
+| `plan(task, roles)` | 规划执行模式 | 1.1+ |
+| `ask(task, max_turns)` | 深度需求澄清 | 1.1+ |
+| `professional_team(task)` | 5 专业角色协作 | 1.3+ |
 
 ## 项目结构
 
